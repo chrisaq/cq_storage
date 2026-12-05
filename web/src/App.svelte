@@ -548,6 +548,7 @@
             else openNewContainer({ location_segments: spot.suggested_segments, spatial: { level_id: spot.level_id, x_m: spot.x_m, y_m: spot.y_m } });
           }}
           onRemoveFromMap={removeFromMap}
+          onRequestLogin={() => { showLogin = true; }}
         />
 
       {:else}

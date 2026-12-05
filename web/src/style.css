@@ -162,9 +162,20 @@ tbody tr:hover { background: #f9fbfb; }
 .status-dot.empty { background: #15803d; }
 .status-dot.occupied { background: #0f766e; }
 .status-dot.unknown, .status-dot.unrecorded { background: #b45309; }
+.drawer-signin-hint {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  background: #f0f9f7; border: 1px solid #b5dfd9; border-radius: 8px; padding: 0.5rem 0.6rem; margin-bottom: 0.55rem;
+}
 .unplaced-item {
-  border: 1px solid var(--line); border-radius: 8px; padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.5rem;
   display: flex; justify-content: space-between; align-items: center; gap: 0.45rem; background: #fcfdfd;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.unplaced-item:hover { border-color: #94b8b4; background: #f4faf9; }
+.unplaced-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.unplaced-main {
+  flex: 1 1 auto; min-width: 0; border: 0; background: transparent; padding: 0.1rem 0;
+  text-align: left; color: inherit; cursor: pointer;
 }
 
 /* Categories */

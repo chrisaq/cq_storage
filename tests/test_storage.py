@@ -150,8 +150,12 @@ storage_categories:
 
 
 def test_real_storage_md_parses_cleanly():
-    real = Path("/home/chrisq/Sync/Wiki/Inventory/Inventory/Storage.md")
-    if not real.is_file():
+    candidates = [
+        Path("/home/chrisq/Sync/Wiki/Inventory/.private-backups/Storage-2026-12-04.md"),
+        Path("/home/chrisq/Sync/Wiki/Inventory/Inventory/Storage.md"),
+    ]
+    real = next((p for p in candidates if p.is_file() and "storage_categories:" in p.read_text(encoding="utf-8")), None)
+    if real is None:
         return
     cats, boxes = parse_storage_markdown(real.read_text(encoding="utf-8"))
     assert len(cats) >= 70

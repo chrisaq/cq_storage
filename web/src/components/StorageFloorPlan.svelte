@@ -20,6 +20,7 @@
     onEditContainer,
     onPlaceAtSpot,
     onRemoveFromMap,
+    onRequestLogin,
   }: {
     siteplan: SitePlanState;
     containers: Container[];
@@ -32,6 +33,7 @@
     onEditContainer: (c: Container) => void;
     onPlaceAtSpot: (container: Container | null, spot: { level_id: string; x_m: number; y_m: number; suggested_segments: string[] }) => void;
     onRemoveFromMap: (c: Container) => Promise<void>;
+    onRequestLogin: () => void;
   } = $props();
 
   const plan = $derived<SitePlan | null>(siteplan.plan);
@@ -264,10 +266,18 @@
     return null;
   }
 
+  function chooseToPlace(c: Container) {
+    if (!canEdit) {
+      onRequestLogin();
+      return;
+    }
+    selectedStackId = null;
+    placingContainer = placingContainer?.id === c.id ? null : c;
+  }
+
   function handleCanvasClick(event: MouseEvent) {
     if (panState?.moved) return;
     const target = event.target as Element | null;
-    if (target?.closest('[data-storage-pin]')) return;
     if (placingContainer && canEdit) {
       const pt = clientToSvg(event.clientX, event.clientY);
       if (pt) {
@@ -280,6 +290,7 @@
       }
       return;
     }
+    if (target?.closest('[data-storage-pin]')) return;
     const openEl = target?.closest('[data-open-building]');
     if (openEl) {
       const bid = openEl.getAttribute('data-open-building');
@@ -480,7 +491,22 @@
               role="button"
               tabindex="0"
               aria-label={txt}
-              onclick={e => { e.stopPropagation(); selectedStackId = st.id; }}
+              onclick={e => {
+                e.stopPropagation();
+                if (placingContainer && canEdit && st.containers[0]?.spatial) {
+                  const sp = st.containers[0].spatial as SpatialCoord;
+                  const box = placingContainer;
+                  placingContainer = null;
+                  onPlaceAtSpot(box, {
+                    level_id: sp.level_id,
+                    x_m: sp.x_m,
+                    y_m: sp.y_m,
+                    suggested_segments: st.containers[0].location_segments,
+                  });
+                  return;
+                }
+                selectedStackId = st.id;
+              }}
               onkeydown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectedStackId = st.id; } }}
             >
               {#if isSel || categoryFilter}
@@ -594,23 +620,35 @@
 
           <section>
             <h4>Unplaced ({unplacedContainers.length})</h4>
+            {#if !canEdit && unplacedContainers.length > 0}
+              <div class="drawer-signin-hint">
+                <span class="small muted">Sign in to place containers on the floor plan.</span>
+                <button type="button" class="primary btn-xs" onclick={onRequestLogin}>Sign in</button>
+              </div>
+            {/if}
             {#if unplacedContainers.length === 0}
               <p class="small muted">All matching containers are placed on the map.</p>
             {:else}
               <ul class="drawer-list">
-                {#each unplacedContainers.slice(0, 60) as c (c.id)}
-                  <li class="unplaced-item">
-                    <div>
+                {#each unplacedContainers as c (c.id)}
+                  {@const isPlacing = placingContainer?.id === c.id}
+                  <li class="unplaced-item" class:active={isPlacing}>
+                    <button
+                      type="button"
+                      class="unplaced-main"
+                      onclick={() => chooseToPlace(c)}
+                      title={canEdit ? 'Click to choose, then click on the floor plan to place' : 'Sign in to place this container on the floor plan'}
+                    >
                       <div class="small strong">{c.categories.join(', ') || c.status.toUpperCase()}</div>
                       <div class="small muted">{c.kind} · {c.location_path || 'No area'}</div>
-                    </div>
+                    </button>
                     {#if canEdit}
                       <button
                         type="button"
-                        class={placingContainer?.id === c.id ? 'primary btn-xs' : 'light btn-xs'}
-                        onclick={() => { selectedStackId = null; placingContainer = c; }}
+                        class={isPlacing ? 'primary btn-xs' : 'light btn-xs'}
+                        onclick={() => chooseToPlace(c)}
                       >
-                        Place
+                        {isPlacing ? 'Placing…' : 'Place'}
                       </button>
                     {/if}
                   </li>
