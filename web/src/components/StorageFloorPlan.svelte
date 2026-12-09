@@ -6,6 +6,7 @@
     resolveOverlappingZones, siteToLocal,
   } from '../siteplan/geometry.ts';
   import { renderArchitecturalBaseSvg, renderArchitecturalDefs } from '../siteplan/svg.ts';
+  import type { SitePlanOverlay } from '../siteplan/overlays.ts';
   import type { Category, Container, SitePlanState, SpatialCoord } from '../types';
 
   let {
@@ -38,13 +39,71 @@
 
   const plan = $derived<SitePlan | null>(siteplan.plan);
 
+  function containerTypeFamily(kind: string): string {
+    const k = kind.trim().toLowerCase();
+    if (!k) return 'Other';
+    if (k.includes('ikea') && k.includes('bag')) return 'Bag';
+    if (k.includes('ikea')) return 'IKEA box';
+    if (k.includes('fabric')) return 'Fabric box';
+    if (k.includes('asko')) return 'ASKO box';
+    if (k.includes('bag') || k.includes('tote') || k.includes('sack')) return 'Bag';
+    if (k.includes('section') || k.includes('shelf') || k.includes('rack')) return 'Shelf section';
+    if (k.includes('drawer') || k.includes('cabinet') || k.includes('cupboard')) return 'Drawer / Cabinet';
+    if (k.includes('box') || k.includes('bin') || k.includes('crate') || k.includes('case')) return 'Other box';
+    return 'Other';
+  }
+
+  function loadStorageLayers() {
+    const defaults = {
+      showLabels: true,
+      showRoomSummary: false,
+      showDimensions: true,
+      showZones: true,
+      showOccupied: true,
+      showEmpty: true,
+      showAudit: true,
+      showLabelled: true,
+      showUnlabelled: true,
+      hiddenTypes: [] as string[],
+    };
+    try {
+      const raw = window.localStorage.getItem('storage.fp.layers');
+      if (!raw) return defaults;
+      const p = JSON.parse(raw);
+      return {
+        showLabels: typeof p.showLabels === 'boolean' ? p.showLabels : defaults.showLabels,
+        showRoomSummary: typeof p.showRoomSummary === 'boolean' ? p.showRoomSummary : defaults.showRoomSummary,
+        showDimensions: typeof p.showDimensions === 'boolean' ? p.showDimensions : defaults.showDimensions,
+        showZones: typeof p.showZones === 'boolean' ? p.showZones : defaults.showZones,
+        showOccupied: typeof p.showOccupied === 'boolean' ? p.showOccupied : defaults.showOccupied,
+        showEmpty: typeof p.showEmpty === 'boolean' ? p.showEmpty : defaults.showEmpty,
+        showAudit: typeof p.showAudit === 'boolean' ? p.showAudit : defaults.showAudit,
+        showLabelled: typeof p.showLabelled === 'boolean' ? p.showLabelled : defaults.showLabelled,
+        showUnlabelled: typeof p.showUnlabelled === 'boolean' ? p.showUnlabelled : defaults.showUnlabelled,
+        hiddenTypes: Array.isArray(p.hiddenTypes) ? p.hiddenTypes.map(String) : defaults.hiddenTypes,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  const initLayers = loadStorageLayers();
+
   let scope = $state<string>('overview');
   let ordinal = $state<number>(0);
-  let showDimensions = $state(true);
-  let showZones = $state(true);
+  let showDimensions = $state(initLayers.showDimensions);
+  let showZones = $state(initLayers.showZones);
   let showOnionSkin = $state(false);
+  let showLabels = $state(initLayers.showLabels);
+  let showRoomSummary = $state(initLayers.showRoomSummary);
+  let showOccupied = $state(initLayers.showOccupied);
+  let showEmpty = $state(initLayers.showEmpty);
+  let showAudit = $state(initLayers.showAudit);
+  let showLabelled = $state(initLayers.showLabelled);
+  let showUnlabelled = $state(initLayers.showUnlabelled);
+  let hiddenTypes = $state<string[]>(initLayers.hiddenTypes);
+  let showTypeRow = $state(false);
   let categoryFilter = $state('');
-  let quickFilter = $state<'all' | 'empty' | 'audit' | 'unlabelled'>('all');
   let search = $state('');
   let syncing = $state(false);
   let selectedStackId = $state<string | null>(null);
@@ -59,8 +118,64 @@
     categoryFilter = initialCategory;
   });
   $effect(() => {
-    quickFilter = initialQuickFilter;
+    if (initialQuickFilter === 'empty') {
+      showOccupied = false; showEmpty = true; showAudit = false; showLabelled = true; showUnlabelled = true;
+    } else if (initialQuickFilter === 'audit') {
+      showOccupied = false; showEmpty = false; showAudit = true; showLabelled = true; showUnlabelled = true;
+    } else if (initialQuickFilter === 'unlabelled') {
+      showOccupied = true; showEmpty = true; showAudit = true; showLabelled = false; showUnlabelled = true;
+    }
   });
+  $effect(() => {
+    try {
+      window.localStorage.setItem('storage.fp.layers', JSON.stringify({
+        showLabels,
+        showRoomSummary,
+        showDimensions,
+        showZones,
+        showOccupied,
+        showEmpty,
+        showAudit,
+        showLabelled,
+        showUnlabelled,
+        hiddenTypes,
+      }));
+    } catch {
+      // ignore storage errors
+    }
+  });
+
+  const availableTypeFamilies = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const c of containers) {
+      const fam = containerTypeFamily(c.kind);
+      counts.set(fam, (counts.get(fam) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }));
+  });
+
+  const hasCustomVisibility = $derived(
+    !showOccupied || !showEmpty || !showAudit || !showLabelled || !showUnlabelled || hiddenTypes.length > 0 || Boolean(categoryFilter) || Boolean(search.trim()),
+  );
+
+  function resetVisibility() {
+    showOccupied = true;
+    showEmpty = true;
+    showAudit = true;
+    showLabelled = true;
+    showUnlabelled = true;
+    hiddenTypes = [];
+    categoryFilter = '';
+    search = '';
+  }
+
+  function toggleTypeFamily(name: string, checked: boolean) {
+    if (checked) {
+      hiddenTypes = hiddenTypes.filter(t => t !== name);
+    } else if (!hiddenTypes.includes(name)) {
+      hiddenTypes = [...hiddenTypes, name];
+    }
+  }
 
   const buildingById = $derived(new Map<string, Building>((plan?.buildings ?? []).map(b => [b.id, b])));
   const levelById = $derived(new Map<string, Level>((plan?.levels ?? []).map(l => [l.id, l])));
@@ -127,11 +242,15 @@
 
   const matchingContainers = $derived.by(() => {
     const q = search.trim().toLowerCase();
+    const hiddenSet = new Set(hiddenTypes);
     return containers.filter(c => {
       if (categoryFilter && !c.categories.some(cat => cat.toLowerCase() === categoryFilter.toLowerCase())) return false;
-      if (quickFilter === 'empty' && c.status !== 'empty') return false;
-      if (quickFilter === 'audit' && c.status !== 'unknown' && c.status !== 'unrecorded') return false;
-      if (quickFilter === 'unlabelled' && c.labelled) return false;
+      if (c.status === 'occupied' && !showOccupied) return false;
+      if (c.status === 'empty' && !showEmpty) return false;
+      if ((c.status === 'unknown' || c.status === 'unrecorded') && !showAudit) return false;
+      if (c.labelled && !showLabelled) return false;
+      if (!c.labelled && !showUnlabelled) return false;
+      if (hiddenSet.size && hiddenSet.has(containerTypeFamily(c.kind))) return false;
       if (q) {
         const hay = [c.kind, c.label, c.notes, c.location_path, ...c.categories, ...Object.values(c.attrs)].join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
@@ -202,6 +321,43 @@
     return stacks.find(s => s.id === selectedStackId || s.containers.some(c => c.id === selectedStackId)) ?? null;
   });
 
+  const activeOverlays = $derived.by((): SitePlanOverlay[] => {
+    if (!plan || !showRoomSummary) return [];
+    const perZone = new Map<string, { total: number; empty: number; audit: number }>();
+    for (const c of matchingContainers) {
+      const sp = c.spatial;
+      if (!sp) continue;
+      const hits = resolveOverlappingZones(plan, sp.level_id, sp.x_m, sp.y_m);
+      const primary = hits[0];
+      if (!primary) continue;
+      const cur = perZone.get(primary.zoneId) ?? { total: 0, empty: 0, audit: 0 };
+      cur.total += 1;
+      if (c.status === 'empty') cur.empty += 1;
+      if (c.status === 'unknown' || c.status === 'unrecorded') cur.audit += 1;
+      perZone.set(primary.zoneId, cur);
+    }
+    const overlays: SitePlanOverlay[] = [];
+    for (const [zoneId, st] of perZone) {
+      const hasEmpty = st.empty > 0;
+      const tintFill = hasEmpty ? '#dcfce7' : st.audit === st.total ? '#fef3c7' : '#e0f2fe';
+      const badgeColor = hasEmpty ? '#15803d' : st.audit === st.total ? '#b45309' : '#0f766e';
+      const label = hasEmpty
+        ? `${st.total} box${st.total === 1 ? '' : 'es'} · ${st.empty} empty`
+        : `${st.total} box${st.total === 1 ? '' : 'es'}`;
+      overlays.push({ kind: 'zone_tint', zone_id: zoneId, fill: tintFill, opacity: 0.72 });
+      overlays.push({
+        kind: 'zone_badge',
+        id: `room-boxes-${zoneId}`,
+        zone_id: zoneId,
+        icon: 'box',
+        label,
+        color: badgeColor,
+        bg: '#ffffff',
+      });
+    }
+    return overlays;
+  });
+
   const baseSvg = $derived.by(() => {
     if (!plan) return '';
     return renderArchitecturalBaseSvg(plan, {
@@ -212,6 +368,7 @@
       showDimensions,
       showZones,
       showOnionSkin,
+      overlays: activeOverlays,
     });
   });
 
@@ -338,7 +495,7 @@
       return `${c.status.toUpperCase()} · ${c.kind.slice(0, 12)}`;
     }
     const emptyCnt = items.filter(c => c.status === 'empty').length;
-    if (quickFilter === 'empty') return `${emptyCnt} empty`;
+    if (showEmpty && !showOccupied && !showAudit) return `${emptyCnt} empty`;
     return `${items.length} containers`;
   }
 
@@ -414,19 +571,47 @@
           {/each}
         </select>
 
-        <div class="pill-group">
-          <button type="button" class="pill" class:active={quickFilter === 'all'} onclick={() => { quickFilter = 'all'; }}>All</button>
-          <button type="button" class="pill" class:active={quickFilter === 'empty'} onclick={() => { quickFilter = 'empty'; }}>Empty / Available</button>
-          <button type="button" class="pill" class:active={quickFilter === 'audit'} onclick={() => { quickFilter = 'audit'; }}>Needs audit</button>
-          <button type="button" class="pill" class:active={quickFilter === 'unlabelled'} onclick={() => { quickFilter = 'unlabelled'; }}>Unlabelled</button>
+        <div class="fp-toggles" role="group" aria-label="Container visibility">
+          <label><input type="checkbox" bind:checked={showOccupied} /> Occupied</label>
+          <label><input type="checkbox" bind:checked={showEmpty} /> Empty</label>
+          <label><input type="checkbox" bind:checked={showAudit} /> Needs audit</label>
+          <span class="fp-sep" aria-hidden="true">|</span>
+          <label><input type="checkbox" bind:checked={showLabelled} /> [x] Labelled</label>
+          <label><input type="checkbox" bind:checked={showUnlabelled} /> [ ] Unlabelled</label>
+          {#if availableTypeFamilies.length > 1}
+            <button type="button" class={showTypeRow || hiddenTypes.length ? 'pill active' : 'pill'} onclick={() => { showTypeRow = !showTypeRow; }}>
+              Box types{hiddenTypes.length ? ` (${availableTypeFamilies.length - hiddenTypes.length}/${availableTypeFamilies.length})` : ''}
+            </button>
+          {/if}
+          {#if hasCustomVisibility}
+            <button type="button" class="quiet" onclick={resetVisibility}>Reset</button>
+          {/if}
         </div>
 
-        <div class="fp-toggles">
+        <div class="fp-toggles" role="group" aria-label="Floor plan overlays">
+          <label><input type="checkbox" bind:checked={showLabels} /> Box labels</label>
+          <label><input type="checkbox" bind:checked={showRoomSummary} /> Room summary</label>
           <label><input type="checkbox" bind:checked={showZones} /> Zones</label>
           <label><input type="checkbox" bind:checked={showDimensions} /> Dims</label>
           <label><input type="checkbox" bind:checked={showOnionSkin} /> Below</label>
         </div>
       </div>
+
+      {#if showTypeRow && availableTypeFamilies.length > 1}
+        <div class="fp-bar-row fp-types-row" role="group" aria-label="Container types">
+          <span class="small muted strong">Container types:</span>
+          {#each availableTypeFamilies as fam (fam.name)}
+            <label class="fp-type-check">
+              <input
+                type="checkbox"
+                checked={!hiddenTypes.includes(fam.name)}
+                onchange={e => toggleTypeFamily(fam.name, e.currentTarget.checked)}
+              />
+              {fam.name} <span class="muted">({fam.count})</span>
+            </label>
+          {/each}
+        </div>
+      {/if}
     </div>
 
     {#if siteplan.stale}
@@ -516,12 +701,14 @@
               <text x="0" y={r * 0.06} text-anchor="middle" dominant-baseline="middle" font-size={r * 0.96} font-weight="700" fill="#ffffff">
                 {st.containers.length > 1 ? st.containers.length : (st.containers[0].status === 'empty' ? 'E' : 'B')}
               </text>
-              <g pointer-events="none">
-                <rect x={-pw / 2} y={r + 0.12} width={pw} height={ph} rx={ph / 2} fill="#ffffff" fill-opacity="0.95" stroke={isSel ? '#111827' : '#cbd5e1'} stroke-width="0.04" />
-                <text x="0" y={r + 0.12 + ph * 0.68} text-anchor="middle" font-size={fs} font-weight="600" fill="#1e293b">
-                  {txt}
-                </text>
-              </g>
+              {#if showLabels || isSel}
+                <g pointer-events="none">
+                  <rect x={-pw / 2} y={r + 0.12} width={pw} height={ph} rx={ph / 2} fill="#ffffff" fill-opacity="0.95" stroke={isSel ? '#111827' : '#cbd5e1'} stroke-width="0.04" />
+                  <text x="0" y={r + 0.12 + ph * 0.68} text-anchor="middle" font-size={fs} font-weight="600" fill="#1e293b">
+                    {txt}
+                  </text>
+                </g>
+              {/if}
             </g>
           {/each}
         </svg>
