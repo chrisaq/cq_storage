@@ -522,7 +522,7 @@ def sync_siteplan(db: sqlite3.Connection, *, force: bool = False, client: httpx.
                 upstream_configured=True,
             )
 
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = {"X-Siteplan-Consumer": "cq_storage"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         if cached.get("etag") and cached.get("plan") is not None:
